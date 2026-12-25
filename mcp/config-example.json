@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "render-rust": {
+      "command": "node",
+      "args": ["C:/path/to/render-rust/mcp/server.js"],
+      "env": { "RENDER_RUST_ASSETS": "C:/path/to/your/glb/folder" }
+    }
+  }
+}

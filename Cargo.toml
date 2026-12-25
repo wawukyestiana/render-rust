@@ -1,0 +1,22 @@
+[package]
+name = "render-rust"
+version = "0.5.0"
+edition = "2024"
+description = "Fast offscreen GPU renderer: GLB scenes to MP4 for cartoons and exploded-view breakdowns"
+readme = "README.md"
+license = "MIT"
+
+[dependencies]
+ab_glyph = "0.2.33"
+bytemuck = { version = "1.25.2", features = ["derive"] }
+glam = { version = "0.34.4", features = ["bytemuck"] }
+gltf = { version = "1", features = ["extras", "names", "KHR_materials_unlit", "KHR_materials_emissive_strength", "KHR_materials_transmission", "KHR_materials_ior", "extensions"] }
+half = "2.7.1"
+image = "0.25.10"
+pollster = "1.0.3"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+wgpu = "31.0.1"
+
+[profile.release]
+strip = true

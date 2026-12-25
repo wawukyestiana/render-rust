@@ -1,0 +1,29 @@
+# build output
+/target
+/dist
+/render-rust.exe
+/render-rust
+
+# local renders and scenes
+/projects
+/proyek
+/preview
+/*.mp4
+/*.png
+*.log
+examples/*.mp4
+
+# private to this machine or not redistributable
+AGENTS.local.md
+/assets-folder.txt
+/assets/*.glb
+/mcp/config-local.json
+/cadangan
+/_to_delete
+/contoh-breakdown
+/contoh-kartun
+/ukur
+/assets/teks-*.json
+/buat-video-mobil.bat
+/build-local.bat
+/assets/*.py

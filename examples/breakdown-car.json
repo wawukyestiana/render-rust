@@ -1,0 +1,23 @@
+{
+  "fps": 30,
+  "duration": 14,
+  "sky": "studio",
+  "objects": [
+    {"name": "car", "file": "car.glb", "explode": {"direction": "y", "distance": 0.9, "stagger": 1.6, "keys": [[1.5, 0], [5.5, 1], [9.5, 1], [13, 0]], "groups": [["Chassis*"], ["Suspension*", "Wheel*"], ["Engine*"], ["Interior*"], ["Body*"], ["Door*"]]}}
+  ],
+  "labels": [
+    {"part": "Door*", "text": "DOORS, GLASS, LIGHTS", "sub": "fitted last", "start": 5.4, "end": 9.6},
+    {"part": "Body*", "text": "BODY", "sub": "outer panels", "start": 5.7, "end": 9.6},
+    {"part": "Interior*", "text": "INTERIOR", "sub": "seats and dashboard", "start": 6.0, "end": 9.6},
+    {"part": "Engine*", "text": "ENGINE", "sub": "the power source", "start": 6.3, "end": 9.6},
+    {"part": "Suspension*", "text": "SUSPENSION AND WHEELS", "sub": "absorb the bumps", "start": 6.6, "end": 9.6},
+    {"part": "Chassis*", "text": "CHASSIS", "sub": "the backbone of the car", "start": 6.9, "end": 9.6}
+  ],
+  "camera": [
+    {"t": 0, "from": [4.6, 1.7, 5.2], "to": [0, 0.6, 0], "fov": 32, "blur": 1},
+    {"t": 5.5, "from": [8.6, 4.0, 10.2], "to": [0, 3.1, 0], "fov": 38, "blur": 0},
+    {"t": 9.5, "from": [6.0, 3.9, 11.6], "to": [0, 3.1, 0], "fov": 38},
+    {"t": 13, "from": [-1.5, 1.5, 6.6], "to": [0, 0.6, 0], "fov": 32, "blur": 1},
+    {"t": 14, "from": [-1.9, 1.5, 6.5], "to": [0, 0.6, 0], "fov": 32, "blur": 1}
+  ]
+}

@@ -1,0 +1,28 @@
+{
+  "manifest_version": "0.3",
+  "name": "render-rust",
+  "display_name": "Render Rust",
+  "version": "1.3.0",
+  "description": "Render 3D cartoons and exploded-view breakdowns from GLB files to MP4 on this PC's graphics card.",
+  "author": { "name": "render-rust contributors" },
+  "server": {
+    "type": "node",
+    "entry_point": "server/index.js",
+    "mcp_config": {
+      "command": "node",
+      "args": ["${__dirname}/server/index.js"],
+      "env": { "RENDER_RUST_DIR": "${user_config.folder}", "RENDER_RUST_ASSETS": "${user_config.aset}" }
+    }
+  },
+  "tools": [
+    { "name": "list_assets", "description": "List GLB models, animations, parts and expressions" },
+    { "name": "preview", "description": "Render small test images and show them" },
+    { "name": "render_video", "description": "Render a scene to MP4" },
+    { "name": "render_status", "description": "Check a running render" }
+  ],
+  "user_config": {
+    "folder": { "type": "directory", "title": "render-rust folder", "description": "The folder that holds render-rust.exe", "required": true, "default": "${HOME}/Documents/render-rust" },
+    "aset": { "type": "directory", "title": "Your GLB folder (optional)", "description": "Characters, places, machines", "required": false }
+  },
+  "compatibility": { "platforms": ["win32"], "runtimes": { "node": ">=18" } }
+}
