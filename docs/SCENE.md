@@ -20,6 +20,7 @@ The original Indonesian field names (`benda`, `kamera`, `urai`, ...) are still a
 | `camera` | key list of camera positions |
 | `lights` | extra lights; in a studio they replace the default ones |
 | `labels` | captions with leader lines |
+| `captions` | spoken captions, word by word, see below |
 | `section` | cutaway |
 | `particles` | sparks, smoke, dust, rain, snow, leaves |
 | `materials` | change materials by name |
@@ -28,7 +29,7 @@ The original Indonesian field names (`benda`, `kamera`, `urai`, ...) are still a
 | `exposure` | brightness multiplier for the realistic style |
 | `hdri`, `hdri_rotate`, `hdri_strength` | light the scene with a 360 degree `.hdr` photo |
 | `motion_blur` | 0 off, 0.5 like a film camera (default in the realistic style) |
-| `text` | `{"captions": [["01", "Title", start, end]], "fade": true}`, shown with `--post` |
+| `text` | chapter titles: `{"captions": [["01", "Title", start, end]], "fade": true}`, shown with `--post` |
 
 ## Objects
 
@@ -106,7 +107,27 @@ With `to` it is a spotlight and casts a shadow (at most 4 of them). Without `to`
 
 `[{"part": "Rotor", "text": "ROTOR", "sub": "the part that spins", "start": 4, "end": 8, "offset": [0.2, -0.2]}]`
 
-`part` is a part, an object, or `"object/part"`. `offset` is measured in image heights; negative y is up.
+`part` is a part, an object, or `"object/part"`. `offset` is measured in lengths of the shorter image side; negative y is up.
+
+In vertical videos the text is a little larger, and labels without an `offset` line up along the left and right edges.
+
+## Captions
+
+`{"file": "beats.json", "y": 1275, "size": 100, "color": "#ffffff", "highlight": "#facc15", "max_words": 4, "uppercase": true}`
+
+Shows the narration in short groups and highlights the word being spoken. Always drawn, also without `--post`. Only `file` or `words` is required.
+
+| Field | Meaning |
+|---|---|
+| `file` | JSON file with word times, relative to the scene file |
+| `words` | the same data directly in the scene: `[["HELLO", 0.2, 0.5], ...]` |
+| `y` | centre of the text. `y` and `size` are pixels of a 1080x1920 frame and scale with other sizes. Default: 1275 in vertical videos, near the bottom otherwise |
+| `size` | default 100. A group with a very long word shrinks to fit |
+| `max_words` | words per group, default 4. A group also ends at the end of a sentence and at pauses |
+| `offset` | shift all words in seconds |
+| `font` | path to another TTF or OTF font |
+
+Accepted files: Whisper and WhisperX output, `{"segments": [...]}`, `{"beats": [...]}` or a plain list, where every entry has a `word` or `text` with `start` and `end` (or `duration`) in seconds, or `start_ms` and `end_ms`. Entries that hold a whole sentence without word times are divided by word length, which is only approximate.
 
 ## Section
 

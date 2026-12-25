@@ -2,6 +2,22 @@
 
 All notable changes to render-rust. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, a minor version may change behaviour.
 
+## [0.6.0] - 2026-12-25
+
+### Added
+- `captions`: word-by-word captions with the spoken word highlighted, from `beats.json`, Whisper output or a list in the scene. Position, size, colours, font and words per group can be set.
+- `--loudness -14` brings the soundtrack to a target loudness (measured first, then applied evenly). MCP: `loudness` in `render_video`.
+- `examples/vertical-captions.json`, a 1080x1920 example.
+
+### Changed
+- Labels and chapter titles are sized for vertical videos, and automatic labels line up along the left and right edges. Landscape videos look exactly the same as before.
+- In vertical videos a label's `offset` is measured in image widths instead of heights.
+- The README explains what works on Linux machines without a graphics card.
+
+### Fixed
+- Videos made with the AMD video chip now carry BT.709 colour tags. Without them some players showed slightly green colours.
+- The car example named two groups wrongly: the engine sits with the wheels, the exhaust and the radiator are the other group.
+
 ## [0.5.0] - 2026-12-25
 
 ### Added

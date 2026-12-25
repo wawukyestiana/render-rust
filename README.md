@@ -11,6 +11,8 @@ One executable, no window, no editor. You, or an AI agent, only write the scene.
 | ![Assembled](docs/car.jpg) | ![Cutaway](docs/cutaway.jpg) |
 | ![X-ray](docs/x-ray.jpg) | ![Exploded motor](docs/exploded-motor.jpg) |
 
+<img src="docs/vertical-captions.jpg" alt="Vertical video with word-by-word captions" width="300">
+
 See [CHANGELOG.md](CHANGELOG.md) for what changed in each version.
 
 ## Speed
@@ -29,6 +31,7 @@ For comparison, Blender Eevee (48 samples) needed about 1.8 s per frame for the 
 - **Toon style**: skinning, face expressions, animation blending, animation retargeting between Mixamo-style rigs, walking along paths without foot sliding, look-at, held props, automatic blinking.
 - **Realistic style**: PBR metal, paint and glass, studio lighting or HDRI, glossy floor, screen-space reflections and bounce light, soft shadows from up to 4 spotlights, motion blur, depth of field.
 - **Breakdowns**: automatic explode and reassemble, labels with leader lines, cutaways, x-ray view, highlighted or spinning parts, material overrides.
+- **Vertical video**: word-by-word captions from Whisper or `beats.json`, the spoken word highlighted, and a soundtrack brought to -14 LUFS.
 - **Particles**: sparks, smoke, dust, rain, snow, leaves.
 - **AI friendly**: an MCP server, strict JSON checking, and error messages that list the valid names.
 
@@ -43,6 +46,7 @@ For comparison, Blender Eevee (48 samples) needed about 1.8 s per frame for the 
 ```sh
 render-rust examples/breakdown-car.json video car.mp4 --quality high
 render-rust examples/breakdown-car.json frame 240 test.png 960 540     # one test image
+render-rust examples/vertical-captions.json video short.mp4 --size 1080x1920   # add: --audio voice.wav --loudness -14
 render-rust model.glb video model.mp4                                  # a GLB on its own
 render-rust --help
 ```
@@ -83,7 +87,8 @@ Procedural materials are baked to textures automatically and the `.blend` file i
 - Reflections and bounce light are computed from what is on screen, not ray traced. Glass refraction is an approximation.
 - No subsurface skin, hair, fluids, or volumetric smoke.
 - At most 16 active lights. Shadows come from the sun and up to 4 spotlights.
-- Machines without a Vulkan driver are not supported on Windows.
+- Windows needs a graphics card with a Vulkan driver.
+- Linux without a graphics card (for example a VPS) works through Mesa's software driver (`apt install mesa-vulkan-drivers`), but it is slow: about 3.5 s per 1080x1920 frame on 2 cores, so a 15 s video at 30 fps takes close to half an hour. There is no ready-made Linux download; build it with cargo.
 
 ## Build
 

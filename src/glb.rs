@@ -45,6 +45,8 @@ struct Adegan {
     potong: Option<Potongan>,
     #[serde(alias = "labels")]
     label: Vec<Label>,
+    #[serde(alias = "captions")]
+    takarir: Option<super::caption::Takarir>, // caption per kata mengikuti suara
     #[serde(alias = "particles")]
     partikel: Vec<Partikel>,
     #[serde(alias = "materials")]
@@ -761,6 +763,7 @@ pub struct Kartun {
     pub kena_potong: Vec<bool>, // per objek
     pub warna_potong: [f32; 3],
     pub label: Vec<Tulisan>,
+    pub takarir: Option<super::caption::Baris>,
     emiter: Vec<Emiter>,
     sekitar: Vec3, // terang rata-rata, supaya asap ikut gelap di malam hari
     alfa: Vec<f32>, // per frame per objek; kosong = padat semua
@@ -1928,6 +1931,7 @@ pub fn muat(path: &Path) -> Scene {
         kena_potong: vec![],
         warna_potong: [0.0; 3],
         label: vec![],
+        takarir: ad.takarir.as_ref().map(|c| c.siapkan(&folder, frames as f32 / fps)),
         emiter: vec![],
         sekitar: Vec3::ONE,
         alfa: vec![],

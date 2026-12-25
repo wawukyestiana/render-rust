@@ -9,8 +9,8 @@
     {"part": "Door*", "text": "DOORS, GLASS, LIGHTS", "sub": "fitted last", "start": 5.4, "end": 9.6},
     {"part": "Body*", "text": "BODY", "sub": "outer panels", "start": 5.7, "end": 9.6},
     {"part": "Interior*", "text": "INTERIOR", "sub": "seats and dashboard", "start": 6.0, "end": 9.6},
-    {"part": "Engine*", "text": "ENGINE", "sub": "the power source", "start": 6.3, "end": 9.6},
-    {"part": "Suspension*", "text": "SUSPENSION AND WHEELS", "sub": "absorb the bumps", "start": 6.6, "end": 9.6},
+    {"part": "Engine*", "text": "EXHAUST, RADIATOR", "sub": "gases out, heat away", "start": 6.3, "end": 9.6},
+    {"part": "Suspension*", "text": "ENGINE AND WHEELS", "sub": "power and suspension", "start": 6.6, "end": 9.6},
     {"part": "Chassis*", "text": "CHASSIS", "sub": "the backbone of the car", "start": 6.9, "end": 9.6}
   ],
   "camera": [

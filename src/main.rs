@@ -4,6 +4,7 @@
 //
 // Pakai: lihat PAKAI di bawah, atau README.md.
 
+mod caption;
 mod glb;
 
 use std::collections::{HashMap, VecDeque};
@@ -1702,6 +1703,7 @@ struct Renderer {
     waktu: Option<Waktu>,
     label: Option<(u32, Vec<LabelGpu>)>,
     captions: Option<(u32, Vec<CaptionGpu>)>, // (tinggi output, caption siap tempel)
+    takarir: Option<((usize, u32, u32), Vec<TakarirGpu>)>, // ((halaman, w, h), kata biasa lalu kata sorot)
     pipe_teks: wgpu::RenderPipeline,
     bgl_teks: wgpu::BindGroupLayout,
     nv12: bool, // keluaran untuk video; kalau tidak, RGBA untuk PNG
@@ -2182,6 +2184,15 @@ struct LabelGpu {
     bgs: [wgpu::BindGroup; 4],
     kanan: bool,
 }
+struct TakarirGpu {
+    g: caption::Gambar,
+    buf: wgpu::Buffer,
+    bg: wgpu::BindGroup,
+}
+// ukuran tulisan mengikuti sisi pendek gambar; di video tegak sedikit lebih besar karena dilihat di ponsel
+fn skala_teks(w: u32, h: u32) -> f32 {
+    if h > w { w as f32 / 1080.0 * 1.2 } else { h as f32 / 1080.0 }
+}
 struct CaptionGpu {
     c: Caption,
     buf: wgpu::Buffer,
@@ -2195,10 +2206,11 @@ fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
 
 impl Caption {
     // tata letak mengikuti draw() di main.js: nomor 38px di atas judul 84px, kiri bawah, bayangan blur 18px
-    fn new(nomor: &str, judul: &str, start: f32, end: f32, out_h: u32) -> Caption {
+    fn new(nomor: &str, judul: &str, start: f32, end: f32, w: u32, h: u32) -> Caption {
         let medium = FontRef::try_from_slice(include_bytes!("../assets/BarlowCondensed-Medium.ttf")).unwrap();
         let semi = FontRef::try_from_slice(include_bytes!("../assets/BarlowCondensed-SemiBold.ttf")).unwrap();
-        let k = out_h as f32 / 1080.0;
+        let k = skala_teks(w, h);
+        let turun = if h > w { (h as f32 - 1080.0 * k) as i32 } else { 0 }; // tetap di bawah pada video tegak
         let pad = 40.0 * k;
         let (x0, y0) = ((94.0 * k - pad).floor(), ((1080.0 - 158.0 - 38.0) * k - pad).floor());
         let h = ((1080.0 - 84.0 + 26.0) * k + pad - y0).ceil() as usize;
@@ -2222,14 +2234,13 @@ impl Caption {
                 }
             }
         }
-        Caption { start, end, x0: x0 as i32, y0: y0 as i32, w, h, rgba }
+        Caption { start, end, x0: x0 as i32, y0: y0 as i32 + turun, w, h, rgba }
     }
 
     // label bagian: judul tegas dengan keterangan kecil di bawahnya
-    fn label(teks: &str, sub: &str, mulai: f32, selesai: f32, out_h: u32, gelap: bool) -> Caption {
+    fn label(teks: &str, sub: &str, mulai: f32, selesai: f32, k: f32, gelap: bool) -> Caption {
         let medium = FontRef::try_from_slice(include_bytes!("../assets/BarlowCondensed-Medium.ttf")).unwrap();
         let semi = FontRef::try_from_slice(include_bytes!("../assets/BarlowCondensed-SemiBold.ttf")).unwrap();
-        let k = out_h as f32 / 1080.0;
         let lebar = |font: &FontRef, t: &str, px: f32| {
             let em = font.units_per_em().unwrap_or(1000.0);
             let f = font.as_scaled(PxScale::from(px * k * font.height_unscaled() / em));
@@ -3363,6 +3374,7 @@ impl Renderer {
             waktu: None,
             label: None,
             captions: None,
+            takarir: None,
             pipe_teks,
             bgl_teks,
             nv12: false,
@@ -4178,8 +4190,9 @@ impl Renderer {
         let u = if bergerak { (k_saat as f32 + 0.5) / n_saat as f32 * self.blur_gerak } else { 0.0 };
         let fase = if n_saat > 1 { (k_saat as f32 * 0.618034).fract() } else { 0.0 };
         self.ensure_targets(w, h);
-        self.ensure_teks(h);
+        self.ensure_teks(w, h);
         self.ensure_label(w, h);
+        self.ensure_takarir(f, w, h);
         let focus_m = self.scene.f_focus.get(f).copied().unwrap_or(0.0);
         let use_dof = focus_m > 0.0;
         let use_post = use_dof || self.post_enabled;
@@ -4690,6 +4703,7 @@ impl Renderer {
         if self.post_enabled {
             self.teks_pass(&mut encoder, f, w, h, &view(copy_src));
         }
+        self.takarir_pass(&mut encoder, f, w, h, &view(copy_src));
 
         // readback: NV12 (video) atau RGBA (PNG)
         let bagian: Vec<(&wgpu::Texture, u32, u32, u32)> = if self.nv12 {
@@ -4757,13 +4771,13 @@ impl Renderer {
     }
 
     // siapkan tekstur caption (sekali per ukuran)
-    fn ensure_teks(&mut self, h: u32) {
+    fn ensure_teks(&mut self, w: u32, h: u32) {
         if !self.post_enabled || self.captions.as_ref().is_some_and(|c| c.0 == h) {
             return;
         }
         let sam = self.post_sampler();
         let list = self.scene.teks.label.iter().map(|(n, j, a, b)| {
-            let c = Caption::new(n, j, *a, *b, h);
+            let c = Caption::new(n, j, *a, *b, w, h);
             let px: Vec<u8> = c.rgba.iter().flatten().map(|v| (v * 255.0 + 0.5) as u8).collect();
             let tex = upload_texture(&self.device, &self.queue, c.w as u32, c.h as u32, COLOR_FMT, &px);
             let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -4824,7 +4838,8 @@ impl Renderer {
             return;
         }
         let sam = self.post_sampler();
-        let mut v = Vec::new();
+        let mut v: Vec<LabelGpu> = Vec::new();
+        let mut urut = Vec::new(); // (y, x, label) yang letaknya otomatis
         if let Some(k) = &self.scene.kartun {
             let terang = k.latar.is_some_and(|c| c.iter().sum::<f32>() > 0.9);
             let garis: [u8; 4] = if terang { [40, 44, 48, 255] } else { [235, 240, 245, 255] };
@@ -4834,7 +4849,7 @@ impl Renderer {
                 upload_texture(&self.device, &self.queue, 1, 1, COLOR_FMT, &titik),
             );
             for l in &k.label {
-                let c = Caption::label(&l.teks, &l.sub, l.mulai, l.selesai.min(1e6), h, terang);
+                let c = Caption::label(&l.teks, &l.sub, l.mulai, l.selesai.min(1e6), skala_teks(w, h), terang);
                 let px: Vec<u8> = c.rgba.iter().flatten().map(|v| (v * 255.0 + 0.5) as u8).collect();
                 let tex = upload_texture(&self.device, &self.queue, c.w as u32, c.h as u32, COLOR_FMT, &px);
                 let (bufs, bgs): (Vec<_>, Vec<_>) = [&tex, &tg, &tg, &tt].map(|t| self.teks_bg(t, &sam)).into_iter().unzip();
@@ -4842,9 +4857,19 @@ impl Renderer {
                 let fps = self.scene.meta.fps;
                 let n = l.titik.len();
                 let fm = (((l.mulai + l.selesai.min(n as f32 / fps)) * 0.5 * fps) as usize).min(n - 1);
-                let x = self.ke_layar(fm, l.titik[fm], w, h).map_or(0.0, |p| p.0);
+                let (x, y) = self.ke_layar(fm, l.titik[fm], w, h).unwrap_or((0.0, 0.0));
                 let kanan = l.geser.map_or(x >= w as f32 * 0.5, |g| g[0] >= 0.0);
+                if l.geser.is_none() {
+                    urut.push((y, x, v.len()));
+                }
                 v.push(LabelGpu { c, bufs: bufs.try_into().unwrap(), bgs: bgs.try_into().ok().unwrap(), kanan });
+            }
+        }
+        // video tegak: dari atas ke bawah bergantian kiri dan kanan, supaya tidak menumpuk di satu sisi
+        if h > w {
+            urut.sort_by(|a, b| a.0.total_cmp(&b.0));
+            for (n, (_, _, i)) in urut.iter().enumerate() {
+                v[*i].kanan = (urut[0].1 >= w as f32 * 0.5) ^ (n % 2 == 1);
             }
         }
         self.label = Some((h, v));
@@ -4854,7 +4879,9 @@ impl Renderer {
         let (Some(k), Some((_, daftar))) = (&self.scene.kartun, &self.label) else { return };
         let t = f as f32 / self.scene.meta.fps;
         let g = if self.post_enabled { self.grade(f) } else { Grade { fade: 0.0, flash: 0.0 } };
-        let s = h as f32 / 1080.0;
+        let s = skala_teks(w, h);
+        let (tegak, sisi_pendek) = (h > w, w.min(h) as f32);
+        let tepi = if tegak { w as f32 * 0.04 } else { 0.0 };
         // letak tulisan: menyamping dari titiknya, lalu didorong supaya tidak bertumpuk
         let mut v: Vec<(usize, (f32, f32), (f32, f32), f32)> = Vec::new();
         for (i, (l, d)) in k.label.iter().zip(daftar).enumerate() {
@@ -4865,13 +4892,18 @@ impl Renderer {
             }
             let Some((x, y)) = self.ke_layar(f, l.titik[f], w, h) else { continue };
             let [gx, gy] = l.geser.unwrap_or([if d.kanan { 0.2 } else { -0.2 }, -0.2]);
-            v.push((i, (x, y), (x + gx * h as f32, y + gy * h as f32), op));
+            let mut b = (x + gx * sisi_pendek, y + gy * sisi_pendek);
+            if tegak && l.geser.is_none() {
+                // layar sempit: tulisan dijajarkan di tepi kiri dan kanan
+                b.0 = if d.kanan { w as f32 } else { 0.0 };
+            }
+            v.push((i, (x, y), b, op));
         }
         if v.is_empty() {
             return;
         }
         for sisi in [false, true] {
-            let mut u: Vec<usize> = (0..v.len()).filter(|i| daftar[v[*i].0].kanan == sisi && k.label[v[*i].0].geser.is_none()).collect();
+            let mut u: Vec<usize> = (0..v.len()).filter(|i| daftar[v[*i].0].kanan == sisi && (tegak || k.label[v[*i].0].geser.is_none())).collect();
             u.sort_by(|a, b| v[*a].2.1.total_cmp(&v[*b].2.1));
             for j in 1..u.len() {
                 let atas = v[u[j - 1]].2.1 + daftar[v[u[j - 1]].0].c.h as f32 * 0.82;
@@ -4897,7 +4929,7 @@ impl Renderer {
         for (i, a, b, op) in v {
             let d = &daftar[i];
             let (tw, th) = (d.c.w as f32, d.c.h as f32);
-            let bx = b.0.clamp(if d.kanan { 0.0 } else { tw }, w as f32 - if d.kanan { tw } else { 0.0 });
+            let bx = b.0.clamp(tepi + if d.kanan { 0.0 } else { tw }, (w as f32 - tepi - if d.kanan { tw } else { 0.0 }).max(tepi + if d.kanan { 0.0 } else { tw }));
             let by = b.1.clamp(th, h as f32 - 6.0 * s);
             // garis miring dari titik ke siku, lalu garis bawah sepanjang tulisan
             let pad = 12.0 * s;
@@ -4952,6 +4984,63 @@ impl Renderer {
             let u = [nx(x), ny(y), nx(x + c.c.w as f32), ny(y + c.c.h as f32), op, g.fade, g.flash, 0.0, 0.0, 0.0, 0.0, 0.0];
             self.queue.write_buffer(&c.buf, 0, bytemuck::cast_slice(&u));
             rp.set_bind_group(0, &c.bg, &[]);
+            rp.draw(0..4, 0..1);
+        }
+    }
+
+    // caption per kata: hanya halaman yang sedang tampil yang disimpan
+    fn ensure_takarir(&mut self, f: usize, w: u32, h: u32) {
+        let Some(b) = self.scene.kartun.as_ref().and_then(|k| k.takarir.as_ref()) else { return };
+        let Some(i) = b.halaman_di(f as f32 / self.scene.meta.fps + 1e-4) else { return };
+        if self.takarir.as_ref().is_some_and(|c| c.0 == (i, w, h)) {
+            return;
+        }
+        let sam = self.post_sampler();
+        let v = b.gambar(i, w, h).into_iter().map(|g| {
+            let px: Vec<u8> = g.rgba.iter().flatten().map(|v| (v * 255.0 + 0.5) as u8).collect();
+            let tex = upload_texture(&self.device, &self.queue, g.w as u32, g.h as u32, COLOR_FMT, &px);
+            let (buf, bg) = self.teks_bg(&tex, &sam);
+            TakarirGpu { g, buf, bg }
+        });
+        self.takarir = Some(((i, w, h), v.collect()));
+    }
+
+    fn takarir_pass(&self, encoder: &mut wgpu::CommandEncoder, f: usize, w: u32, h: u32, target: &wgpu::TextureView) {
+        let t = f as f32 / self.scene.meta.fps + 1e-4;
+        let (Some(b), Some(((i, ..), v))) = (self.scene.kartun.as_ref().and_then(|k| k.takarir.as_ref()), &self.takarir) else { return };
+        if b.halaman_di(t) != Some(*i) {
+            return;
+        }
+        let hal = &b.halaman[*i];
+        let Some(aktif) = hal.kata.iter().rposition(|k| k.mulai <= t) else { return };
+        let g = if self.post_enabled { self.grade(f) } else { Grade { fade: 0.0, flash: 0.0 } };
+        let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("takarir"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        rp.set_pipeline(&self.pipe_teks);
+        // kata aktif sedikit membesar saat mulai diucapkan
+        let besar = 1.0 + 0.07 * smoothstep(0.0, 0.09, t - hal.kata[aktif].mulai);
+        let banyak = hal.kata.len();
+        let lain = (0..banyak).filter(|n| *n != aktif).map(|n| (n, 1.0));
+        for (n, s) in lain.chain([(banyak + aktif, besar)]) {
+            let q = &v[n];
+            let (cx, cy) = (q.g.x0 + q.g.w as f32 * 0.5, q.g.y0 + q.g.h as f32 * 0.5);
+            let (dx, dy) = (q.g.w as f32 * 0.5 * s, q.g.h as f32 * 0.5 * s);
+            let nx = |v: f32| v / w as f32 * 2.0 - 1.0;
+            let ny = |v: f32| 1.0 - v / h as f32 * 2.0;
+            let u = [nx(cx - dx), ny(cy - dy), nx(cx + dx), ny(cy + dy), 1.0, g.fade, g.flash, 0.0, 0.0, 0.0, 0.0, 0.0];
+            self.queue.write_buffer(&q.buf, 0, bytemuck::cast_slice(&u));
+            rp.set_bind_group(0, &q.bg, &[]);
             rp.draw(0..4, 0..1);
         }
     }
@@ -5104,6 +5193,7 @@ options:
   --quality fast|medium|high  reflections, bounce light, edge smoothness (default medium)
   --motion-blur 0..1          0.5 looks like a film camera (default: 0.5 realistic, 0 toon)
   --audio <file>              soundtrack for video/film
+  --loudness <LUFS>           bring the soundtrack to this loudness, for example -14 for TikTok and YouTube
   --post                      bloom, vignette, captions, fade
   --gpu <name|number>         choose a graphics card (Vulkan driver required)
   --encoder x264|amf|nvenc|qsv  default: the video chip on your GPU if there is one, else x264 (smallest files)";
@@ -5113,6 +5203,7 @@ struct Opsi {
     w: u32,
     h: u32,
     audio: Option<String>,
+    lufs: Option<f32>,
     encoder: String,
     mutu: String,
     blur_gerak: Option<f32>,
@@ -5190,6 +5281,28 @@ fn render_png(r: &mut Renderer, a: usize, b: usize, outdir: &Path, o: &Opsi) {
     });
 }
 
+// ukur kerasnya suara dulu, supaya penyesuaiannya rata dari awal sampai akhir
+fn samakan_suara(audio: &str, lufs: f32, detik: f32) -> Option<String> {
+    let dasar = format!("loudnorm=I={lufs}:TP=-1.5:LRA=11");
+    let h = std::process::Command::new("ffmpeg")
+        .args(["-hide_banner", "-nostats", "-t", &format!("{detik:.4}"), "-i", audio, "-map", "0:a:0", "-af", &format!("{dasar}:print_format=json"), "-f", "null", "-"])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap_or_else(|e| gagal(&format!("cannot start ffmpeg ({e}); make sure ffmpeg is on PATH")));
+    let log = String::from_utf8_lossy(&h.stderr);
+    if !h.status.success() {
+        gagal(&format!("cannot measure the loudness of {audio}: {}", log.lines().last().unwrap_or("")));
+    }
+    let j: serde_json::Value = log.rfind('{').and_then(|i| serde_json::from_str(log[i..=log.rfind('}')?].trim()).ok()).unwrap_or_default();
+    let x = |k: &str| j[k].as_str().and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite());
+    let (Some(i), Some(tp), Some(lra), Some(th)) = (x("input_i"), x("input_tp"), x("input_lra"), x("input_thresh")) else {
+        println!("WARNING: the soundtrack is silent or too short to measure; its loudness is unchanged");
+        return None;
+    };
+    println!("loudness: {i:.1} LUFS -> {lufs} LUFS");
+    Some(format!("{dasar}:measured_I={i}:measured_TP={tp}:measured_LRA={lra}:measured_thresh={th}:linear=true"))
+}
+
 fn render_video(shots: &[Shot], out: &Path, o: &Opsi) {
     let mut shots: Vec<Shot> = shots.to_vec();
     use std::io::Write;
@@ -5236,11 +5349,15 @@ fn render_video(shots: &[Shot], out: &Path, o: &Opsi) {
         None => &o.encoder,
     };
     println!("encoder: {encoder}");
+    let filter_suara = o.audio.as_ref().zip(o.lufs).and_then(|(a, l)| samakan_suara(a, l, n as f32 / fps));
     let mut cmd = Command::new("ffmpeg");
     cmd.args(["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "nv12", "-color_range", "tv"]);
     cmd.args(["-s", &format!("{}x{}", o.w, o.h), "-r", &fps.to_string(), "-i", "-"]);
     if let Some(a) = &o.audio {
         cmd.args(["-i", a, "-map", "0:v", "-map", "1:a", "-c:a", "aac", "-b:a", "192k"]);
+        if let Some(af) = &filter_suara {
+            cmd.args(["-af", af, "-ar", "48000"]);
+        }
     }
     cmd.args(["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"]);
     cmd.args::<&[&str], _>(match encoder {
@@ -5253,6 +5370,9 @@ fn render_video(shots: &[Shot], out: &Path, o: &Opsi) {
     });
     if encoder.starts_with('-') {
         cmd.args(encoder.split_whitespace());
+    } else {
+        // chip video AMD tidak menulis label warna; tanpa label sebagian pemutar menampilkannya kehijauan
+        cmd.args(["-bsf:v", "h264_metadata=video_full_range_flag=0:colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1"]);
     }
     cmd.args(["-t", &format!("{:.4}", n as f32 / fps), "-movflags", "+faststart"]).arg(out);
     let mut ff = cmd
@@ -5300,7 +5420,7 @@ fn render_video(shots: &[Shot], out: &Path, o: &Opsi) {
 
 fn main() {
     let t_all = Instant::now();
-    let mut o = Opsi { post: false, w: 1920, h: 1080, audio: None, encoder: "auto".into(), mutu: "sedang".into(), blur_gerak: None };
+    let mut o = Opsi { post: false, w: 1920, h: 1080, audio: None, lufs: None, encoder: "auto".into(), mutu: "sedang".into(), blur_gerak: None };
     let mut args: Vec<String> = Vec::new();
     match std::env::args().nth(1).as_deref() {
         Some("--version" | "-V") => {
@@ -5325,6 +5445,10 @@ fn main() {
         match a.as_str() {
             "--post" => o.post = true,
             "--audio" => o.audio = Some(nilai()),
+            "--loudness" => match nilai().parse() {
+                Ok(v) if (-70.0..=-5.0).contains(&v) => o.lufs = Some(v),
+                _ => gagal("--loudness must be between -70 and -5, for example -14"),
+            },
             "--encoder" => o.encoder = nilai(),
             "--quality" | "--mutu" => o.mutu = nilai(),
             "--motion-blur" | "--blur-gerak" => o.blur_gerak = Some(nilai().parse().unwrap_or_else(|_| gagal("--motion-blur must be a number 0..1"))),
@@ -5337,6 +5461,9 @@ fn main() {
             _ if a.starts_with("--") => gagal(&format!("unknown option: {a}\n{PAKAI}")),
             _ => args.push(a),
         }
+    }
+    if o.lufs.is_some() && o.audio.is_none() {
+        gagal("--loudness needs --audio");
     }
     let arg = |i: usize| -> &str { args.get(i).map(|s| s.as_str()).unwrap_or_else(|| gagal(&format!("missing argument\n{PAKAI}"))) };
     let num = |s: &str| -> usize { s.parse().unwrap_or_else(|_| gagal(&format!("not a number: {s}"))) };

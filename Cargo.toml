@@ -1,6 +1,6 @@
 [package]
 name = "render-rust"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 description = "Fast offscreen GPU renderer: GLB scenes to MP4 for cartoons and exploded-view breakdowns"
 readme = "README.md"

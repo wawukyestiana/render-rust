@@ -105,6 +105,8 @@ function save(name, scene) {
     for (const v of [b.animation, b.gerak, b.upper_animation, b.gerak_atas]) if (Array.isArray(v)) for (const h of v) if (h) resolveKeys(h, ['from', 'dari']);
   }
   if (a.hdri) a.hdri = path.resolve(OUT, a.hdri).replace(/\\/g, '/');
+  const c = a.captions || a.takarir;
+  if (c) for (const k of ['file', 'berkas', 'font', 'huruf']) if (typeof c[k] === 'string') c[k] = path.resolve(OUT, c[k]).replace(/\\/g, '/');
   fs.mkdirSync(OUT, { recursive: true });
   fs.writeFileSync(f, JSON.stringify(a, null, 2));
   return f;
@@ -162,7 +164,7 @@ function report(name, k) {
   const v = k.log.match(/video: .*/);
   return text(`Video ready: ${k.out}\n${(fs.statSync(k.out).size / 1e6).toFixed(1)} MB in ${k.seconds.toFixed(1)} s. ${v ? v[0].trim() : ''}`);
 }
-async function renderVideo({ name, scene, size: u, audio, post = false, encoder, quality }) {
+async function renderVideo({ name, scene, size: u, audio, loudness, post = false, encoder, quality }) {
   name = safeName(name);
   const busy = [...jobs].find(([, k]) => k.code === null);
   if (busy) throw new Bad(`"${busy[0]}" is still rendering. Wait for it (render_status) before starting another.`);
@@ -174,6 +176,7 @@ async function renderVideo({ name, scene, size: u, audio, post = false, encoder,
     const a = path.resolve(OUT, audio);
     if (!fs.existsSync(a)) throw new Bad(`Audio not found: ${a}`);
     args.push('--audio', a);
+    if (loudness != null) args.push('--loudness', String(loudness));
   }
   if (post) args.push('--post');
   if (encoder) args.push('--encoder', encoder);
@@ -231,21 +234,22 @@ const SCENE = obj({
   },
   camera: { type: 'array', description: 'camera keys, smooth in between; two keys with the same t make a hard cut', items: obj({ t: num(), from: vec(3), to: vec(3), fov: num(), follow: str('object name; from and to become relative to it'), blur: num('background blur: 0 sharp, 2 medium, 4 strong; focus sits at the distance of "to"') }, ['t', 'from', 'to']) },
   lights: { type: 'array', description: 'extra lights (at most 14 at once). In a studio they replace the default lights', items: obj({ pos: vec(3), color: str('"#ffd9a0"'), intensity: num('0.5 small, 5 yard light'), to: vec(3, 'makes it a spotlight aimed here'), angle: num(), shadow: { type: 'boolean', description: 'spotlights only, default true, at most 4' }, softness: num('size of the light source'), attach: attach('carry the light'), dim: keys(2, '[[seconds, 0..1], ...]') }, ['pos']) },
-  labels: { type: 'array', description: 'captions with leader lines that follow a part', items: obj({ part: str('part name ("Rotor", "Bolt*"), object name, or "object/part"'), text: str(), sub: str(), start: num(), end: num(), offset: vec(2, 'text position from its anchor as a fraction of image height; negative x = left, negative y = up') }, ['part', 'text']) },
+  captions: obj({ file: str('path to a JSON file with word times: Whisper output, {"segments"|"beats": [{"words": [{"word", "start", "end"}]}]}, or a plain list'), words: { type: 'array', items: { type: 'array' }, description: 'instead of file: [["HELLO", start, end], ...] in seconds' }, y: num('vertical centre in pixels of a 1080x1920 frame, default 1275'), size: num('default 100'), color: str('default "#ffffff"'), highlight: str('colour of the word being spoken, default "#facc15"'), max_words: num('per group, default 4'), uppercase: { type: 'boolean', description: 'default true' }, offset: num('shift all words, seconds'), font: str('path to a TTF or OTF file') }, undefined, 'spoken captions, word by word, with the current word highlighted; always shown'),
+  labels: { type: 'array', description: 'captions with leader lines that follow a part', items: obj({ part: str('part name ("Rotor", "Bolt*"), object name, or "object/part"'), text: str(), sub: str(), start: num(), end: num(), offset: vec(2, 'text position from its anchor as a fraction of the shorter image side; negative x = left, negative y = up') }, ['part', 'text']) },
   section: obj({ direction: vec(3), point: vec(3), objects: list('what to cut; empty = everything'), except: list('parts left whole'), color: str(), keys: keys(2, '[[seconds, plane shift], ...]') }, ['direction'], 'cutaway: everything on that side of the plane is removed'),
   particles: { type: 'array', items: obj({ type: str('', ['sparks', 'smoke', 'dust', 'rain', 'snow', 'leaves']), pos: vec(3), attach: attach('follow an object'), start: num(), end: num(), rate: num(), direction: vec(3), speed: num(), spread: num(), life: num(), size: num(), color: str(), area: vec(3, 'box for rain, snow, leaves') }, ['type']) },
   materials: { type: 'object', description: 'change materials by name: {"Paint*": {"color": "#c01818", "clearcoat": 1}}', additionalProperties: obj({ color: str(), roughness: num(), metallic: num(), clearcoat: num(), transmission: num(), emission: num() }) },
   floor: { description: 'true, false, or {"y", "color", "roughness", "gloss"}; on by default in a studio' }, background: str('"#101215"'), exposure: num('default 1'),
   hdri: str('path to a 360 .hdr photo used as lighting'), hdri_rotate: num(), hdri_strength: num(), motion_blur: num('0 off, 0.5 film camera; default 0.5 when realistic'),
-  text: { type: 'object', description: '{"captions": [["01", "Title", start, end]], "fade": true}; shown when post=true' },
+  text: { type: 'object', description: '{"captions": [["01", "Title", start, end]], "fade": true}: chapter titles, shown when post=true. For spoken words use the top-level "captions"' },
 }, ['objects'], 'Axes: x right, y up, z towards the viewer. Leave this out if a scene with this name was already saved and did not change.');
 
 const NAME = str('short scene name, also used for the file names');
 const QUALITY = str('default medium; high for final breakdowns (about 3 times slower or more)', ['fast', 'medium', 'high']);
 const TOOLS = {
   list_assets: [listAssets, 'List GLB models with their animations, expressions, parts and materials. Call this before writing a scene.', { search: str('words in the file name or folder') }, [], true],
-  preview: [preview, 'Save the scene, then render 1 to 4 small test images and look at them. Always do this before render_video.', { name: NAME, scene: SCENE, seconds: { description: 'one time or up to 4 times', anyOf: [{ type: 'number' }, { type: 'array', items: { type: 'number' }, maxItems: 4 }] }, size: str('default 640x360, at most 1280x720'), quality: QUALITY }, ['name'], false],
-  render_video: [renderVideo, 'Render the scene to MP4 on the GPU. Never overwrites an older video. Renders longer than 40 seconds continue in the background; check them with render_status.', { name: NAME, scene: SCENE, size: str('default 1920x1080'), audio: str('path to a sound file'), quality: QUALITY, post: { type: 'boolean', description: 'bloom, vignette, captions, fade' }, encoder: str('leave empty for the fastest; x264 makes smaller files', ['x264', 'amf', 'nvenc', 'qsv']) }, ['name'], false],
+  preview: [preview, 'Save the scene, then render 1 to 4 small test images and look at them. Always do this before render_video.', { name: NAME, scene: SCENE, seconds: { description: 'one time or up to 4 times', anyOf: [{ type: 'number' }, { type: 'array', items: { type: 'number' }, maxItems: 4 }] }, size: str('default 640x360, at most 1280x720; use 540x960 for vertical videos'), quality: QUALITY }, ['name'], false],
+  render_video: [renderVideo, 'Render the scene to MP4 on the GPU. Never overwrites an older video. Renders longer than 40 seconds continue in the background; check them with render_status.', { name: NAME, scene: SCENE, size: str('default 1920x1080; 1080x1920 for TikTok, Reels and Shorts'), audio: str('path to a sound file'), loudness: num('bring the audio to this level in LUFS, for example -14 for TikTok and YouTube'), quality: QUALITY, post: { type: 'boolean', description: 'bloom, vignette, captions, fade' }, encoder: str('leave empty for the fastest; x264 makes smaller files', ['x264', 'amf', 'nvenc', 'qsv']) }, ['name'], false],
   render_status: [renderStatus, 'Check a render that is running or just finished.', { name: NAME }, [], true],
 };
 // names used before 0.5.0 still work
@@ -258,7 +262,7 @@ const HELP = 'render-rust turns GLB files into MP4 much faster than Blender Eeve
 async function handle(m) {
   switch (m.method) {
     case 'initialize':
-      return { protocolVersion: (m.params && m.params.protocolVersion) || '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'render-rust', version: '0.5.0' }, instructions: HELP };
+      return { protocolVersion: (m.params && m.params.protocolVersion) || '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'render-rust', version: '0.6.0' }, instructions: HELP };
     case 'ping':
       return {};
     case 'tools/list':

@@ -18,13 +18,14 @@ Errors start with `ERROR:` and the exit code is not 0.
 ## Tips
 
 - Breakdowns: `sky: "studio"`, then `explode`, `labels`, `parts`, `section`. Test with `medium` quality, finish with `high`.
+- Vertical video: `--size 1080x1920`, explode along `y`, keep the subject above the captions (y 1275), and pass the narration's word times in `captions` with `--audio voice.wav --loudness -14`.
 - Walking: use `path` and leave `speed` out, so the feet do not slide.
 - Blender files: `blender -b file.blend -P tools/blender_export.py -- file.glb 1024`. Give objects clear names first.
 - Do not promise: true ray tracing, fluids, hair, subsurface skin, or shadows from lights without `to`.
 
 ## Changing the code
 
-- `src/glb.rs` reads GLB and scene files. `src/main.rs` holds the GPU code, shaders, post-processing and video output.
+- `src/glb.rs` reads GLB and scene files. `src/caption.rs` reads word times and draws the spoken captions (`cargo test` covers the accepted formats). `src/main.rs` holds the GPU code, shaders, post-processing and video output.
 - Keep existing scenes working. Render a few frames before and after a change and compare them.
 - New scene fields need an English name (the serde `alias`), an entry in `docs/SCENE.md`, and one in `mcp/server.js`.
 
