@@ -2,6 +2,18 @@
 
 All notable changes to render-rust. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, a minor version may change behaviour.
 
+## [0.7.0] - 2026-12-25
+
+### Added
+- Layout check. Before every `frame`, `sheet`, `range` and `video` the scene is checked for text that overlaps, does not fit or is hard to read, labels that point at hidden or off-screen parts, captions that cover the labelled part, heads and subjects that are cut off, a camera inside an object, and empty pictures. It only reports and never stops a render. `--no-check` turns it off.
+- `check` runs only the check, without a graphics card.
+- `sheet` puts many moments of the video into one picture, with times and marked problems. `--times 1,4.5,9` picks the moments.
+- `"closeup": true` on a camera key tells the check that the subject is cut off on purpose.
+- MCP: `check_scene` and `preview_sheet`. `preview` and `render_video` also return the result of the check.
+
+### Changed
+- `AGENTS.md` describes a new order of work: check, sheet, small draft for the motion, then one full render.
+
 ## [0.6.1] - 2026-12-25
 
 ### Fixed

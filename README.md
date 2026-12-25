@@ -13,6 +13,10 @@ One executable, no window, no editor. You, or an AI agent, only write the scene.
 
 <img src="docs/vertical-captions.jpg" alt="Vertical video with word-by-word captions" width="300">
 
+One `sheet` shows the whole video before it is rendered:
+
+![Contact sheet](docs/sheet.jpg)
+
 See [CHANGELOG.md](CHANGELOG.md) for what changed in each version.
 
 ## Speed
@@ -33,6 +37,8 @@ For comparison, Blender Eevee (48 samples) needed about 1.8 s per frame for the 
 - **Breakdowns**: automatic explode and reassemble, labels with leader lines, cutaways, x-ray view, highlighted or spinning parts, material overrides.
 - **Vertical video**: word-by-word captions from Whisper or `beats.json`, the spoken word highlighted, and a soundtrack brought to -14 LUFS.
 - **Particles**: sparks, smoke, dust, rain, snow, leaves.
+- **Layout check**: before every render the whole video is checked in about a second for overlapping or unreadable text, labels that point at hidden or off-screen parts, and subjects or heads that are cut off. Deliberate close-ups are left alone.
+- **Contact sheet**: many moments of the video in one picture, problem moments marked.
 - **AI friendly**: an MCP server, strict JSON checking, and error messages that list the valid names.
 
 ## Install
@@ -48,6 +54,8 @@ render-rust examples/breakdown-car.json video car.mp4 --quality high
 render-rust examples/breakdown-car.json frame 240 test.png 960 540     # one test image
 render-rust examples/vertical-captions.json video short.mp4 --size 1080x1920   # add: --audio voice.wav --loudness -14
 render-rust model.glb video model.mp4                                  # a GLB on its own
+render-rust examples/breakdown-car.json check                          # find layout problems without rendering
+render-rust examples/breakdown-car.json sheet sheet.png                # 12 moments in one picture
 render-rust --help
 ```
 

@@ -139,6 +139,32 @@ const failure = (k) => {
 };
 const extra = (quality) => (quality ? ['--quality', quality] : []);
 
+// what the built-in layout check printed, so that an AI without vision can act on it too
+const checked = (k) => {
+  const b = k.log.split(/\r?\n/), i = b.findIndex((x) => x.startsWith('check:'));
+  if (i < 0) return '';
+  let j = i + 1;
+  while (/^  (PROBLEM|NOTE|\.\.\.)/.test(b[j] || '')) j++;
+  return b.slice(i, j).join('\n');
+};
+async function checkScene({ name, scene, size: u, post = false }) {
+  const f = save(safeName(name), scene), [w, h] = size(u, '1920x1080');
+  const k = start([f, 'check', '--size', `${w}x${h}`, ...(post ? ['--post'] : [])]);
+  await k.done;
+  if (k.code !== 0) throw new Bad(failure(k));
+  return text(checked(k));
+}
+async function previewSheet({ name, scene, size: u, count = 12, seconds, quality, post = false }) {
+  name = safeName(name);
+  const f = save(name, scene), [w, h] = size(u, '1920x1080'), out = path.join(OUT, `${name}_sheet.png`);
+  const args = [f, 'sheet', out, String(Math.min(Math.max(Math.round(count) || 12, 1), 40)), '--size', `${w}x${h}`, ...extra(quality)];
+  if (Array.isArray(seconds) && seconds.length) args.push('--times', seconds.slice(0, 40).join(','));
+  if (post) args.push('--post');
+  const k = start(args);
+  await k.done;
+  if (k.code !== 0) throw new Bad(failure(k));
+  return { content: [{ type: 'text', text: `${out}\n${checked(k)}` }, { type: 'image', data: fs.readFileSync(out).toString('base64'), mimeType: 'image/png' }] };
+}
 async function preview({ name, scene, seconds = 0, size: u, quality }) {
   name = safeName(name);
   const f = save(name, scene), [w, h] = size(u, '640x360');
@@ -151,7 +177,7 @@ async function preview({ name, scene, seconds = 0, size: u, quality }) {
     const k = start([f, 'frame', String(Math.round(t * fps)), out, w, h, ...extra(quality)]);
     await k.done;
     if (k.code !== 0) throw new Bad(failure(k));
-    content.push({ type: 'text', text: `second ${t}: ${out}` }, { type: 'image', data: fs.readFileSync(out).toString('base64'), mimeType: 'image/png' });
+    content.push({ type: 'text', text: `second ${t}: ${out}\n${checked(k)}` }, { type: 'image', data: fs.readFileSync(out).toString('base64'), mimeType: 'image/png' });
   }
   return { content };
 }
@@ -162,7 +188,7 @@ function report(name, k) {
   }
   if (k.code !== 0) throw new Bad(failure(k));
   const v = k.log.match(/video: .*/);
-  return text(`Video ready: ${k.out}\n${(fs.statSync(k.out).size / 1e6).toFixed(1)} MB in ${k.seconds.toFixed(1)} s. ${v ? v[0].trim() : ''}`);
+  return text(`Video ready: ${k.out}\n${(fs.statSync(k.out).size / 1e6).toFixed(1)} MB in ${k.seconds.toFixed(1)} s. ${v ? v[0].trim() : ''}\n${checked(k)}`);
 }
 async function renderVideo({ name, scene, size: u, audio, loudness, post = false, encoder, quality }) {
   name = safeName(name);
@@ -232,7 +258,7 @@ const SCENE = obj({
       parts: { type: 'object', description: 'control single parts by name ("Bolt*" matches many)', additionalProperties: obj({ move: keys(4, '[[seconds, x, y, z], ...]'), rotate: keys(4, '[[seconds, x, y, z degrees], ...]'), spin: vec(3, 'turns per second'), pivot: str('spin around the centre of this part'), opacity: keys(2, '[[seconds, 1..0], ...]'), glow: keys(2, '[[seconds, strength], ...] highlight'), glow_color: str(), visible: vec(2) }) },
     }, ['file']),
   },
-  camera: { type: 'array', description: 'camera keys, smooth in between; two keys with the same t make a hard cut', items: obj({ t: num(), from: vec(3), to: vec(3), fov: num(), follow: str('object name; from and to become relative to it'), blur: num('background blur: 0 sharp, 2 medium, 4 strong; focus sits at the distance of "to"') }, ['t', 'from', 'to']) },
+  camera: { type: 'array', description: 'camera keys, smooth in between; two keys with the same t make a hard cut', items: obj({ t: num(), from: vec(3), to: vec(3), fov: num(), follow: str('object name; from and to become relative to it'), blur: num('background blur: 0 sharp, 2 medium, 4 strong; focus sits at the distance of "to"'), closeup: { type: 'boolean', description: 'the subject is cut off on purpose here; the layout check stays quiet about it' } }, ['t', 'from', 'to']) },
   lights: { type: 'array', description: 'extra lights (at most 14 at once). In a studio they replace the default lights', items: obj({ pos: vec(3), color: str('"#ffd9a0"'), intensity: num('0.5 small, 5 yard light'), to: vec(3, 'makes it a spotlight aimed here'), angle: num(), shadow: { type: 'boolean', description: 'spotlights only, default true, at most 4' }, softness: num('size of the light source'), attach: attach('carry the light'), dim: keys(2, '[[seconds, 0..1], ...]') }, ['pos']) },
   captions: obj({ file: str('path to a JSON file with word times: Whisper output, {"segments"|"beats": [{"words": [{"word", "start", "end"}]}]}, or a plain list'), words: { type: 'array', items: { type: 'array' }, description: 'instead of file: [["HELLO", start, end], ...] in seconds' }, y: num('vertical centre in pixels of a 1080x1920 frame, default 1275'), size: num('default 100'), color: str('default "#ffffff"'), highlight: str('colour of the word being spoken, default "#facc15"'), max_words: num('per group, default 4'), uppercase: { type: 'boolean', description: 'default true' }, offset: num('shift all words, seconds'), font: str('path to a TTF or OTF file') }, undefined, 'spoken captions, word by word, with the current word highlighted; always shown'),
   labels: { type: 'array', description: 'captions with leader lines that follow a part', items: obj({ part: str('part name ("Rotor", "Bolt*"), object name, or "object/part"'), text: str(), sub: str(), start: num(), end: num(), offset: vec(2, 'text position from its anchor as a fraction of the shorter image side; negative x = left, negative y = up') }, ['part', 'text']) },
@@ -248,8 +274,10 @@ const NAME = str('short scene name, also used for the file names');
 const QUALITY = str('default medium; high for final breakdowns (about 3 times slower or more)', ['fast', 'medium', 'high']);
 const TOOLS = {
   list_assets: [listAssets, 'List GLB models with their animations, expressions, parts and materials. Call this before writing a scene.', { search: str('words in the file name or folder') }, [], true],
-  preview: [preview, 'Save the scene, then render 1 to 4 small test images and look at them. Always do this before render_video.', { name: NAME, scene: SCENE, seconds: { description: 'one time or up to 4 times', anyOf: [{ type: 'number' }, { type: 'array', items: { type: 'number' }, maxItems: 4 }] }, size: str('default 640x360, at most 1280x720; use 540x960 for vertical videos'), quality: QUALITY }, ['name'], false],
-  render_video: [renderVideo, 'Render the scene to MP4 on the GPU. Never overwrites an older video. Renders longer than 40 seconds continue in the background; check them with render_status.', { name: NAME, scene: SCENE, size: str('default 1920x1080; 1080x1920 for TikTok, Reels and Shorts'), audio: str('path to a sound file'), loudness: num('bring the audio to this level in LUFS, for example -14 for TikTok and YouTube'), quality: QUALITY, post: { type: 'boolean', description: 'bloom, vignette, captions, fade' }, encoder: str('leave this out: the video chip is chosen automatically. x264 runs on the CPU', ['x264', 'amf', 'nvenc', 'qsv']) }, ['name'], false],
+  preview: [preview, 'Save the scene, then render 1 to 4 small test images and look at them. For a whole video use preview_sheet.', { name: NAME, scene: SCENE, seconds: { description: 'one time or up to 4 times', anyOf: [{ type: 'number' }, { type: 'array', items: { type: 'number' }, maxItems: 4 }] }, size: str('default 640x360, at most 1280x720; use 540x960 for vertical videos'), quality: QUALITY }, ['name'], false],
+  check_scene: [checkScene, 'Save the scene and check the whole video for layout problems without rendering: overlapping or unreadable text, labels that point at hidden or off-screen parts, heads and subjects that are cut off. Takes about a second and answers in plain text. Fix every PROBLEM, or have a reason for it.', { name: NAME, scene: SCENE, size: str('the size of the final video, default 1920x1080'), post: { type: 'boolean', description: 'also check chapter titles' } }, ['name'], false],
+  preview_sheet: [previewSheet, 'Save the scene, then show many moments of the video in one picture, each with its time. The best way to look at the whole video before render_video.', { name: NAME, scene: SCENE, size: str('the size of the final video, default 1920x1080'), count: num('number of moments, default 12, at most 40'), seconds: { type: 'array', items: { type: 'number' }, description: 'exact moments instead of evenly spread ones' }, quality: QUALITY, post: { type: 'boolean', description: 'with bloom and chapter titles' } }, ['name'], false],
+  render_video: [renderVideo, 'Render the scene to MP4 on the GPU. Never overwrites an older video. Renders longer than 40 seconds continue in the background; check them with render_status.', { name: NAME, scene: SCENE, size: str('default 1920x1080; 1080x1920 for TikTok, Reels and Shorts; 480x270 or 270x480 for a quick draft to judge the motion'), audio: str('path to a sound file'), loudness: num('bring the audio to this level in LUFS, for example -14 for TikTok and YouTube'), quality: QUALITY, post: { type: 'boolean', description: 'bloom, vignette, captions, fade' }, encoder: str('leave this out: the video chip is chosen automatically. x264 runs on the CPU', ['x264', 'amf', 'nvenc', 'qsv']) }, ['name'], false],
   render_status: [renderStatus, 'Check a render that is running or just finished.', { name: NAME }, [], true],
 };
 // names used before 0.5.0 still work
@@ -257,12 +285,12 @@ const id = (f, m) => (a) => f(Object.fromEntries(Object.entries(a).map(([k, v]) 
 const OLD = { nama: 'name', adegan: 'scene', detik: 'seconds', ukuran: 'size', mutu: 'quality', cari: 'search' };
 const LEGACY = { daftar_aset: id(listAssets, OLD), cek_gambar: id(preview, OLD), render_video: id(renderVideo, OLD), status_render: id(renderStatus, OLD) };
 
-const HELP = 'render-rust turns GLB files into MP4 much faster than Blender Eevee: 3D cartoons, and realistic machine or product breakdowns (sky "studio", then explode, labels, section, parts). Workflow: list_assets, write a scene, preview it at several times and LOOK at the images, fix it, then render_video.';
+const HELP = 'render-rust turns GLB files into MP4 much faster than Blender Eevee: 3D cartoons, and realistic machine or product breakdowns (sky "studio", then explode, labels, section, parts). Workflow: list_assets, write a scene, check_scene and fix its PROBLEMs, look at preview_sheet, render a small draft to judge the motion, then render_video at full size once.';
 
 async function handle(m) {
   switch (m.method) {
     case 'initialize':
-      return { protocolVersion: (m.params && m.params.protocolVersion) || '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'render-rust', version: '0.6.1' }, instructions: HELP };
+      return { protocolVersion: (m.params && m.params.protocolVersion) || '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'render-rust', version: '0.7.0' }, instructions: HELP };
     case 'ping':
       return {};
     case 'tools/list':

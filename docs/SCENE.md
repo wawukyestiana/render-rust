@@ -95,6 +95,7 @@ The original Indonesian field names (`benda`, `kamera`, `urai`, ...) are still a
 - Two keys with the same `t` make a hard cut.
 - `follow` makes `from` and `to` relative to that object.
 - `blur`: 0 sharp, 2 medium, 4 strong. The focus distance is the distance to `to`.
+- `"closeup": true`: the subject is cut off on purpose around this key. It changes nothing in the picture; the layout check just stays quiet about it.
 - Without a camera, the first camera inside a GLB is used, or an automatic view.
 
 ## Lights

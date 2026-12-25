@@ -5,6 +5,7 @@
 // Pakai: lihat PAKAI di bawah, atau README.md.
 
 mod caption;
+mod check;
 mod glb;
 
 use std::collections::{HashMap, VecDeque};
@@ -294,6 +295,13 @@ impl Scene {
         };
         let idx = self.geo_slice_u32(g.idx.0, g.idx.1);
         (pos, nor, uv, col, idx)
+    }
+
+    // titik dunia ke piksel layar pada frame f
+    fn ke_layar(&self, f: usize, p: Vec3, w: u32, h: u32) -> Option<(f32, f32)> {
+        let kam = self.mat4_at(&self.f_cam, f * 16);
+        let q = perspective_wgpu(self.f_cam[f * 16 + 12].to_radians(), w as f32 / h as f32, 0.01, 900.0) * kam.inverse() * p.extend(1.0);
+        (q.w > 0.0).then(|| ((q.x / q.w * 0.5 + 0.5) * w as f32, (0.5 - q.y / q.w * 0.5) * h as f32))
     }
 
     fn mat4_at(&self, data: &[f32], base: usize) -> Mat4 {
@@ -2197,6 +2205,85 @@ struct CaptionGpu {
     c: Caption,
     buf: wgpu::Buffer,
     bg: wgpu::BindGroup,
+}
+
+// tulisan tiap label dan sisinya; ditentukan sekali di tengah masa tampilnya, supaya tidak meloncat
+fn susun_label(sc: &Scene, w: u32, h: u32) -> Vec<(Caption, bool)> {
+    let Some(k) = &sc.kartun else { return vec![] };
+    let terang = k.latar.is_some_and(|c| c.iter().sum::<f32>() > 0.9);
+    let fps = sc.meta.fps;
+    let mut v: Vec<(Caption, bool)> = Vec::new();
+    let mut urut = Vec::new(); // (y, x, label) yang letaknya otomatis
+    for l in &k.label {
+        let c = Caption::label(&l.teks, &l.sub, l.mulai, l.selesai.min(1e6), skala_teks(w, h), terang);
+        let n = l.titik.len();
+        let fm = (((l.mulai + l.selesai.min(n as f32 / fps)) * 0.5 * fps) as usize).min(n - 1);
+        let (x, y) = sc.ke_layar(fm, l.titik[fm], w, h).unwrap_or((0.0, 0.0));
+        if l.geser.is_none() {
+            urut.push((y, x, v.len()));
+        }
+        v.push((c, l.geser.map_or(x >= w as f32 * 0.5, |g| g[0] >= 0.0)));
+    }
+    // video tegak: dari atas ke bawah bergantian kiri dan kanan, supaya tidak menumpuk di satu sisi
+    if h > w {
+        urut.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (n, (_, _, i)) in urut.iter().enumerate() {
+            v[*i].1 = (urut[0].1 >= w as f32 * 0.5) ^ (n % 2 == 1);
+        }
+    }
+    v
+}
+
+struct LetakLabel {
+    i: usize,
+    titik: (f32, f32), // bagian yang ditunjuk
+    siku: (f32, f32),
+    op: f32,
+    x0: f32, // sudut kiri atas gambar tulisan
+    y0: f32,
+}
+// letak semua label yang tampil pada frame f; ukuran = (lebar, tinggi, di kanan) tiap label
+fn letak_label(sc: &Scene, ukuran: &[(f32, f32, bool)], f: usize, w: u32, h: u32) -> Vec<LetakLabel> {
+    let Some(k) = &sc.kartun else { return vec![] };
+    let t = f as f32 / sc.meta.fps;
+    let s = skala_teks(w, h);
+    let (tegak, sisi_pendek) = (h > w, w.min(h) as f32);
+    let tepi = if tegak { w as f32 * 0.04 } else { 0.0 };
+    // menyamping dari titiknya, lalu didorong supaya tidak bertumpuk
+    let mut v: Vec<(usize, (f32, f32), (f32, f32), f32)> = Vec::new();
+    for (i, (l, d)) in k.label.iter().zip(ukuran).enumerate() {
+        let (mulai, selesai) = (l.mulai, l.selesai.min(1e6));
+        let buka = smoothstep(mulai, mulai + 0.45, t);
+        let op = buka * (1.0 - smoothstep(selesai - 0.3, selesai, t));
+        if op <= 0.0 || t < mulai {
+            continue;
+        }
+        let Some((x, y)) = sc.ke_layar(f, l.titik[f], w, h) else { continue };
+        let [gx, gy] = l.geser.unwrap_or([if d.2 { 0.2 } else { -0.2 }, -0.2]);
+        let mut b = (x + gx * sisi_pendek, y + gy * sisi_pendek);
+        if tegak && l.geser.is_none() {
+            // layar sempit: tulisan dijajarkan di tepi kiri dan kanan
+            b.0 = if d.2 { w as f32 } else { 0.0 };
+        }
+        v.push((i, (x, y), b, op));
+    }
+    for sisi in [false, true] {
+        let mut u: Vec<usize> = (0..v.len()).filter(|i| ukuran[v[*i].0].2 == sisi && (tegak || k.label[v[*i].0].geser.is_none())).collect();
+        u.sort_by(|a, b| v[*a].2.1.total_cmp(&v[*b].2.1));
+        for j in 1..u.len() {
+            let atas = v[u[j - 1]].2.1 + ukuran[v[u[j - 1]].0].1 * 0.82;
+            v[u[j]].2.1 = v[u[j]].2.1.max(atas);
+        }
+    }
+    let pad = 12.0 * s;
+    v.into_iter()
+        .map(|(i, titik, b, op)| {
+            let (tw, th, kanan) = ukuran[i];
+            let bx = b.0.clamp(tepi + if kanan { 0.0 } else { tw }, (w as f32 - tepi - if kanan { tw } else { 0.0 }).max(tepi + if kanan { 0.0 } else { tw }));
+            let by = b.1.clamp(th, h as f32 - 6.0 * s);
+            LetakLabel { i, titik, siku: (bx, by), op, x0: if kanan { bx - pad * 0.4 } else { bx - tw + pad * 0.4 }, y0: by - th + pad * 0.7 }
+        })
+        .collect()
 }
 
 fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
@@ -4825,22 +4912,13 @@ impl Renderer {
         (buf, bg)
     }
 
-    // titik dunia ke piksel layar pada frame f
-    fn ke_layar(&self, f: usize, p: Vec3, w: u32, h: u32) -> Option<(f32, f32)> {
-        let sc = &self.scene;
-        let kam = sc.mat4_at(&sc.f_cam, f * 16);
-        let q = perspective_wgpu(sc.f_cam[f * 16 + 12].to_radians(), w as f32 / h as f32, 0.01, 900.0) * kam.inverse() * p.extend(1.0);
-        (q.w > 0.0).then(|| ((q.x / q.w * 0.5 + 0.5) * w as f32, (0.5 - q.y / q.w * 0.5) * h as f32))
-    }
-
     fn ensure_label(&mut self, w: u32, h: u32) {
         if self.label.as_ref().is_some_and(|c| c.0 == h) {
             return;
         }
         let sam = self.post_sampler();
         let mut v: Vec<LabelGpu> = Vec::new();
-        let mut urut = Vec::new(); // (y, x, label) yang letaknya otomatis
-        if let Some(k) = &self.scene.kartun {
+        if let Some(k) = self.scene.kartun.as_ref().filter(|k| !k.label.is_empty()) {
             let terang = k.latar.is_some_and(|c| c.iter().sum::<f32>() > 0.9);
             let garis: [u8; 4] = if terang { [40, 44, 48, 255] } else { [235, 240, 245, 255] };
             let titik: [u8; 4] = [255, 150, 40, 255];
@@ -4848,67 +4926,25 @@ impl Renderer {
                 upload_texture(&self.device, &self.queue, 1, 1, COLOR_FMT, &garis),
                 upload_texture(&self.device, &self.queue, 1, 1, COLOR_FMT, &titik),
             );
-            for l in &k.label {
-                let c = Caption::label(&l.teks, &l.sub, l.mulai, l.selesai.min(1e6), skala_teks(w, h), terang);
+            for (c, kanan) in susun_label(&self.scene, w, h) {
                 let px: Vec<u8> = c.rgba.iter().flatten().map(|v| (v * 255.0 + 0.5) as u8).collect();
                 let tex = upload_texture(&self.device, &self.queue, c.w as u32, c.h as u32, COLOR_FMT, &px);
                 let (bufs, bgs): (Vec<_>, Vec<_>) = [&tex, &tg, &tg, &tt].map(|t| self.teks_bg(t, &sam)).into_iter().unzip();
-                // sisi tulisan ditentukan sekali di tengah masa tampilnya, supaya tidak meloncat
-                let fps = self.scene.meta.fps;
-                let n = l.titik.len();
-                let fm = (((l.mulai + l.selesai.min(n as f32 / fps)) * 0.5 * fps) as usize).min(n - 1);
-                let (x, y) = self.ke_layar(fm, l.titik[fm], w, h).unwrap_or((0.0, 0.0));
-                let kanan = l.geser.map_or(x >= w as f32 * 0.5, |g| g[0] >= 0.0);
-                if l.geser.is_none() {
-                    urut.push((y, x, v.len()));
-                }
                 v.push(LabelGpu { c, bufs: bufs.try_into().unwrap(), bgs: bgs.try_into().ok().unwrap(), kanan });
-            }
-        }
-        // video tegak: dari atas ke bawah bergantian kiri dan kanan, supaya tidak menumpuk di satu sisi
-        if h > w {
-            urut.sort_by(|a, b| a.0.total_cmp(&b.0));
-            for (n, (_, _, i)) in urut.iter().enumerate() {
-                v[*i].kanan = (urut[0].1 >= w as f32 * 0.5) ^ (n % 2 == 1);
             }
         }
         self.label = Some((h, v));
     }
 
     fn label_pass(&self, encoder: &mut wgpu::CommandEncoder, f: usize, w: u32, h: u32, target: &wgpu::TextureView) {
-        let (Some(k), Some((_, daftar))) = (&self.scene.kartun, &self.label) else { return };
+        let Some((_, daftar)) = &self.label else { return };
         let t = f as f32 / self.scene.meta.fps;
         let g = if self.post_enabled { self.grade(f) } else { Grade { fade: 0.0, flash: 0.0 } };
         let s = skala_teks(w, h);
-        let (tegak, sisi_pendek) = (h > w, w.min(h) as f32);
-        let tepi = if tegak { w as f32 * 0.04 } else { 0.0 };
-        // letak tulisan: menyamping dari titiknya, lalu didorong supaya tidak bertumpuk
-        let mut v: Vec<(usize, (f32, f32), (f32, f32), f32)> = Vec::new();
-        for (i, (l, d)) in k.label.iter().zip(daftar).enumerate() {
-            let buka = smoothstep(d.c.start, d.c.start + 0.45, t);
-            let op = buka * (1.0 - smoothstep(d.c.end - 0.3, d.c.end, t));
-            if op <= 0.0 || t < d.c.start {
-                continue;
-            }
-            let Some((x, y)) = self.ke_layar(f, l.titik[f], w, h) else { continue };
-            let [gx, gy] = l.geser.unwrap_or([if d.kanan { 0.2 } else { -0.2 }, -0.2]);
-            let mut b = (x + gx * sisi_pendek, y + gy * sisi_pendek);
-            if tegak && l.geser.is_none() {
-                // layar sempit: tulisan dijajarkan di tepi kiri dan kanan
-                b.0 = if d.kanan { w as f32 } else { 0.0 };
-            }
-            v.push((i, (x, y), b, op));
-        }
+        let ukuran: Vec<_> = daftar.iter().map(|d| (d.c.w as f32, d.c.h as f32, d.kanan)).collect();
+        let v = letak_label(&self.scene, &ukuran, f, w, h);
         if v.is_empty() {
             return;
-        }
-        for sisi in [false, true] {
-            let mut u: Vec<usize> = (0..v.len()).filter(|i| daftar[v[*i].0].kanan == sisi && (tegak || k.label[v[*i].0].geser.is_none())).collect();
-            u.sort_by(|a, b| v[*a].2.1.total_cmp(&v[*b].2.1));
-            for j in 1..u.len() {
-                let atas = v[u[j - 1]].2.1 + daftar[v[u[j - 1]].0].c.h as f32 * 0.82;
-                v[u[j]].2.1 = v[u[j]].2.1.max(atas);
-            }
         }
         let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("label"),
@@ -4926,11 +4962,9 @@ impl Renderer {
         rp.set_pipeline(&self.pipe_teks);
         let nx = |v: f32| v / w as f32 * 2.0 - 1.0;
         let ny = |v: f32| 1.0 - v / h as f32 * 2.0;
-        for (i, a, b, op) in v {
+        for LetakLabel { i, titik: a, siku: (bx, by), op, x0, y0 } in v {
             let d = &daftar[i];
             let (tw, th) = (d.c.w as f32, d.c.h as f32);
-            let bx = b.0.clamp(tepi + if d.kanan { 0.0 } else { tw }, (w as f32 - tepi - if d.kanan { tw } else { 0.0 }).max(tepi + if d.kanan { 0.0 } else { tw }));
-            let by = b.1.clamp(th, h as f32 - 6.0 * s);
             // garis miring dari titik ke siku, lalu garis bawah sepanjang tulisan
             let pad = 12.0 * s;
             let ujung = if d.kanan { bx + (tw - pad) * op } else { bx - (tw - pad) * op };
@@ -4947,8 +4981,6 @@ impl Renderer {
                 garis(2, siku, (if op > 0.5 { ujung } else { siku.0 }, siku.1), 2.4 * s);
             }
             garis(3, a, (a.0 + 0.01, a.1), 11.0 * s);
-            let x0 = if d.kanan { bx - pad * 0.4 } else { bx - tw + pad * 0.4 };
-            let y0 = by - th + pad * 0.7;
             let ot = smoothstep(0.45, 1.0, op);
             let u = [nx(x0), ny(y0), nx(x0 + tw), ny(y0 + th), ot, g.fade, g.flash, 0.0, 0.0, 0.0, 0.0, 0.0];
             self.queue.write_buffer(&d.bufs[0], 0, bytemuck::cast_slice(&u));
@@ -5183,6 +5215,8 @@ const PAKAI: &str = "usage:
   render-rust film <out.mp4> <input>:<a>:<b> ... [options]      join several segments into one MP4
   render-rust <input> range <a> <b> <outdir> [w h] [options]    PNG sequence
   render-rust <input> frame <f> <out.png> [w h] [options]       single PNG
+  render-rust <input> check [options]                           find layout problems without rendering
+  render-rust <input> sheet <out.png> [count] [options]         many moments in one picture (default 12)
   render-rust <input> bench <start> <count> [w h] [options]     measure render speed only
   render-rust --version
 
@@ -5195,6 +5229,8 @@ options:
   --audio <file>              soundtrack for video/film
   --loudness <LUFS>           bring the soundtrack to this loudness, for example -14 for TikTok and YouTube
   --post                      bloom, vignette, captions, fade
+  --times 1,4.5,9             moments for sheet, in seconds
+  --no-check                  skip the layout check that runs before every render
   --gpu <name|number>         choose a graphics card (Vulkan driver required)
   --encoder x264|amf|nvenc|qsv  best left out: the video chip on your GPU is used automatically. x264 runs on the CPU";
 
@@ -5207,6 +5243,8 @@ struct Opsi {
     encoder: String,
     mutu: String,
     blur_gerak: Option<f32>,
+    periksa: bool,
+    saat: Vec<f32>,
 }
 
 #[derive(Clone)]
@@ -5246,6 +5284,62 @@ fn cek_rentang(r: &Renderer, a: usize, b: usize) {
     if a >= b || b > n {
         gagal(&format!("range {a}..{b} is outside the data (available 0..{n})"));
     }
+}
+
+// peringatan tata letak sebelum merender; tidak pernah menghentikan render
+fn periksa(sc: &Scene, a: usize, b: usize, o: &Opsi) -> Vec<check::Masalah> {
+    if !o.periksa || sc.kartun.is_none() {
+        return vec![];
+    }
+    let t0 = Instant::now();
+    let v = check::periksa(sc, a, b, o.w, o.h, o.post);
+    check::laporkan(&v, a, b, sc.meta.fps, (o.w, o.h), t0.elapsed().as_secs_f32());
+    v
+}
+
+// banyak saat dalam satu gambar, tiap petak diberi detik dan nomor frame
+fn render_lembar(dir: &Path, out: &Path, banyak: usize, o: &Opsi) {
+    let mut r = open_renderer(dir, o);
+    let (fps, n) = (r.scene.meta.fps, r.scene.meta.frames);
+    let masalah = periksa(&r.scene, 0, n, o);
+    let saat: Vec<usize> = if o.saat.is_empty() {
+        let banyak = banyak.clamp(1, 40).min(n);
+        (0..banyak).map(|i| ((i as f32 + 0.5) / banyak as f32 * n as f32) as usize).collect()
+    } else {
+        o.saat.iter().map(|t| ((t * fps).round() as usize).min(n - 1)).collect()
+    };
+    // susunan kolom yang membuat petaknya paling besar dalam 1600x1600
+    const MAKS: f32 = 1600.0;
+    let muat = |k: usize| (MAKS / k as f32 / o.w as f32).min((MAKS / saat.len().div_ceil(k) as f32 - 40.0) / o.h as f32);
+    let kolom = (1..=saat.len()).max_by(|a, b| muat(*a).total_cmp(&muat(*b)).then(b.cmp(a))).unwrap();
+    let skala = muat(kolom).min(1.0);
+    let (pw, ph) = ((o.w as f32 * skala) as u32 - 6, (o.h as f32 * skala) as u32);
+    let (lw, lh) = (kolom as u32 * (pw + 6) + 6, saat.len().div_ceil(kolom) as u32 * (ph + 40) + 6);
+    let mut lembar = image::RgbaImage::from_pixel(lw, lh, image::Rgba([24, 26, 30, 255]));
+    let font = FontRef::try_from_slice(include_bytes!("../assets/BarlowCondensed-SemiBold.ttf")).unwrap();
+    // digambar dua kali lebih besar lalu dikecilkan, supaya tulisannya tetap terbaca
+    let (gw, gh) = ((pw * 2).min(o.w), (ph * 2).min(o.h));
+    for (i, f) in saat.iter().enumerate() {
+        let (x, y) = (6 + (i % kolom) as u32 * (pw + 6), (i / kolom) as u32 * (ph + 40));
+        let t = *f as f32 / fps;
+        let salah = masalah.iter().any(|m| m.parah && t >= m.mulai - 0.05 && t <= m.selesai + 0.05);
+        let cov = draw_text(&font, &format!("{t:.1}s   frame {f}{}", if salah { "   PROBLEM" } else { "" }), 25.0, 4.0, 29.0, pw as usize, 40);
+        let warna = if salah { [255.0, 150.0, 40.0] } else { [235.0, 240.0, 245.0] };
+        for (j, c) in cov.iter().enumerate().filter(|x| *x.1 > 0.0) {
+            let p = lembar.get_pixel_mut(x + j as u32 % pw, y + j as u32 / pw);
+            for q in 0..3 {
+                p.0[q] = (p.0[q] as f32 * (1.0 - c) + warna[q] * c) as u8;
+            }
+        }
+        r.render_range(*f, f + 1, gw, gh, |_, px| {
+            let g = image::RgbaImage::from_raw(gw, gh, px).unwrap();
+            let g = image::imageops::resize(&g, pw, ph, image::imageops::FilterType::Triangle);
+            image::imageops::replace(&mut lembar, &g, x as i64, y as i64 + 40);
+            Some(vec![])
+        });
+    }
+    save_png(out, lw, lh, &lembar).unwrap_or_else(|e| gagal(&e));
+    println!("saved: {} ({} moments, {lw}x{lh})", out.display(), saat.len());
 }
 
 fn laporan(nama: &str, n: usize, t0: Instant) {
@@ -5337,6 +5431,7 @@ fn render_video(shots: &[Shot], out: &Path, o: &Opsi) {
             s.b = r.scene.meta.frames;
         }
         cek_rentang(r, s.a, s.b);
+        periksa(&r.scene, s.a, s.b, o);
     }
     let fps = rends[0].1.scene.meta.fps;
     if rends.iter().any(|(_, r)| r.scene.meta.fps != fps) {
@@ -5426,7 +5521,7 @@ fn render_video(shots: &[Shot], out: &Path, o: &Opsi) {
 
 fn main() {
     let t_all = Instant::now();
-    let mut o = Opsi { post: false, w: 1920, h: 1080, audio: None, lufs: None, encoder: "auto".into(), mutu: "sedang".into(), blur_gerak: None };
+    let mut o = Opsi { post: false, w: 1920, h: 1080, audio: None, lufs: None, encoder: "auto".into(), mutu: "sedang".into(), blur_gerak: None, periksa: true, saat: vec![] };
     let mut args: Vec<String> = Vec::new();
     match std::env::args().nth(1).as_deref() {
         Some("--version" | "-V") => {
@@ -5450,6 +5545,13 @@ fn main() {
         let mut nilai = || it.next().unwrap_or_else(|| gagal(&format!("{a} needs a value")));
         match a.as_str() {
             "--post" => o.post = true,
+            "--no-check" => o.periksa = false,
+            "--times" => {
+                o.saat = nilai().split(',').map(|t| t.trim().parse().ok().filter(|t| *t >= 0.0).unwrap_or_else(|| gagal("--times must be seconds separated by commas, for example 1,4.5,9"))).collect();
+                if o.saat.len() > 40 {
+                    gagal("--times takes at most 40 moments");
+                }
+            }
             "--audio" => o.audio = Some(nilai()),
             "--loudness" => match nilai().parse() {
                 Ok(v) if (-70.0..=-5.0).contains(&v) => o.lufs = Some(v),
@@ -5498,7 +5600,7 @@ fn main() {
     let dir = PathBuf::from(arg(0));
     let mode = arg(1);
     let i_wh = if mode == "range" { 5 } else { 4 };
-    if mode != "video" && args.len() > i_wh {
+    if !matches!(mode, "video" | "sheet" | "check") && args.len() > i_wh {
         (o.w, o.h) = ukuran(arg(i_wh), arg(i_wh + 1));
     }
     match mode {
@@ -5512,6 +5614,7 @@ fn main() {
             let outdir = PathBuf::from(arg(4));
             let mut r = open_renderer(&dir, &o);
             cek_rentang(&r, a, b);
+            periksa(&r.scene, a, b, &o);
             let t0 = Instant::now();
             render_png(&mut r, a, b, &outdir, &o);
             laporan("range", b - a, t0);
@@ -5521,12 +5624,22 @@ fn main() {
             let out = PathBuf::from(arg(3));
             let mut r = open_renderer(&dir, &o);
             cek_rentang(&r, f, f + 1);
+            periksa(&r.scene, f, f + 1, &o);
             r.render_range(f, f + 1, o.w, o.h, |_, px| {
                 save_png(&out, o.w, o.h, &px).unwrap_or_else(|e| gagal(&e));
                 Some(px)
             });
             println!("saved: {}", out.display());
         }
+        "check" => {
+            let sc = Scene::load(&dir);
+            if sc.kartun.is_none() {
+                gagal("check needs a scene.json or a .glb");
+            }
+            o.periksa = true;
+            periksa(&sc, 0, sc.meta.frames, &o);
+        }
+        "sheet" => render_lembar(&dir, Path::new(arg(2)), args.get(3).map_or(12, |s| num(s)), &o),
         "bench" => {
             let (a, n) = (num(arg(2)), num(arg(3)));
             let mut r = open_renderer(&dir, &o);

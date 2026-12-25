@@ -395,6 +395,9 @@ struct Kunci {
     ikut: Option<String>, // `dari` dan `ke` dihitung dari posisi benda ini
     #[serde(default)]
     blur: f32, // 0 tajam semua; 1 tipis; 4 kuat. Yang tajam ada di jarak titik `ke`
+    #[serde(default)]
+    #[serde(alias = "closeup")]
+    dekat: bool, // sengaja mendekat: pemeriksa tidak menegur benda yang terpotong
 }
 fn fov() -> f32 {
     30.0
@@ -753,6 +756,7 @@ pub struct Kartun {
     pub radius: Vec<f32>, // setengah lebar peta bayangan per frame
     pub blur: Vec<f32>,   // kuat blur kamera per frame
     pub jarak: Vec<f32>,  // jarak kamera ke titik yang dilihat
+    pub dekat: Vec<bool>, // kamera sengaja mendekat, per frame
     pub nyata: bool,      // bahan dan cahaya realistis, bukan kartun
     pub latar: Option<[f32; 3]>, // satu warna; None = langit
     pub lantai: Option<f32>, // tinggi lantai mengilap
@@ -816,6 +820,8 @@ pub struct Tulisan {
     pub selesai: f32,
     pub geser: Option<[f32; 2]>,
     pub titik: Vec<Vec3>, // per frame
+    pub ke: String,
+    pub bagian: Vec<usize>, // nomor objek yang ditunjuk
 }
 
 // daftar nama untuk pesan salah; yang kembar diringkas: "Baut* x12"
@@ -965,6 +971,38 @@ impl Kartun {
         let (_, r, t) = w.to_scale_rotation_translation();
         let [x, y, z] = p.putar.map(f32::to_radians);
         Mat4::from_rotation_translation(r, t) * Mat4::from_rotation_translation(Quat::from_euler(glam::EulerRot::YXZ, y, x, z), p.pos.into())
+    }
+    pub fn aktor_obj(&self, i: usize) -> usize {
+        self.aktor.iter().rposition(|a| a.obj0 <= i).unwrap_or(0)
+    }
+    // nama yang dikenal pemakai: bagian untuk mesin, nama benda untuk tokoh
+    pub fn nama_obj(&self, i: usize) -> String {
+        let a = &self.aktor[self.aktor_obj(i)];
+        let m = &self.models[a.model];
+        let Some(p) = m.prims.get(i - a.obj0) else { return "the floor".into() };
+        if m.skins.is_empty() && m.prims.len() > 1 {
+            return m.nodes[p.node].nama.clone();
+        }
+        self.sebut(a)
+    }
+    fn sebut(&self, a: &Aktor) -> String {
+        if a.b.nama.is_empty() { Path::new(&a.b.berkas).file_stem().unwrap_or_default().to_string_lossy().into_owned() } else { a.b.nama.clone() }
+    }
+    // (nama, puncak kepala, pinggul) tokoh bertulang yang sedang tampil
+    pub fn kepala(&self, f: usize) -> Vec<(String, Vec3, Vec3)> {
+        let t = f as f32 / self.fps;
+        let mut v = vec![];
+        for a in self.aktor.iter().filter(|a| a.b.tampil.is_none_or(|w| t >= w[0] && t < w[1])) {
+            let m = &self.models[a.model];
+            let (Some(kp), Some(pg), false) = (m.tulang("Head"), m.tulang("Hips"), m.skins.is_empty()) else { continue };
+            let (akar, w, diam) = (self.akar(a, f), m.dunia(&self.pose(a, f).0), m.dunia(&m.diam()));
+            // tinggi kepala dari pose istirahat, dikurangi rambut dan topi
+            let tinggi = (m.kotak.1.y - diam[kp].w_axis.y).max(0.0) * 0.7;
+            let arah = w[kp].transform_vector3(diam[kp].inverse().transform_vector3(Vec3::Y));
+            let p = |x: Vec3| akar.transform_point3(x);
+            v.push((self.sebut(a), p(w[kp].w_axis.truncate() + arah * tinggi), p(w[pg].w_axis.truncate())));
+        }
+        v
     }
     pub fn alfa_di(&self, i: usize) -> f32 {
         self.alfa.get(i).copied().unwrap_or(1.0)
@@ -1939,6 +1977,7 @@ pub fn muat(path: &Path) -> Scene {
         radius: vec![],
         blur: vec![],
         jarak: vec![],
+        dekat: vec![],
         fps,
     };
 
@@ -2257,7 +2296,7 @@ pub fn muat(path: &Path) -> Scene {
                 (b.0 + b.1) * 0.5
             })
             .collect();
-        label.push(Tulisan { teks: l.teks.clone(), sub: l.sub.clone(), mulai: l.mulai, selesai: l.selesai, geser: l.geser, titik });
+        label.push(Tulisan { teks: l.teks.clone(), sub: l.sub.clone(), mulai: l.mulai, selesai: l.selesai, geser: l.geser, titik, ke: l.ke.clone(), bagian: v });
     }
     let mut emiter = Vec::new();
     for p in &ad.partikel {
@@ -2366,6 +2405,7 @@ pub fn muat(path: &Path) -> Scene {
         s.f_focus.push(if blur > 0.01 { jarak } else { 0.0 });
         k.blur.push(blur);
         k.jarak.push(jarak);
+        k.dekat.push(ad.kamera.iter().rposition(|x| x.t <= t).is_some_and(|j| ad.kamera[j].dekat || ad.kamera.get(j + 1).is_some_and(|x| x.dekat)));
         baris(&mut s.f_cam, cam);
         s.f_cam.extend_from_slice(&[fov, 1.0, 0.0, 1.0]); // fov, kuat environment, sweep, luar ruang
         // peta bayangan menutup daerah yang dilihat kamera; ukurannya bertingkat dan posisinya

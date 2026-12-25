@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "render-rust",
   "display_name": "Render Rust",
-  "version": "1.4.1",
+  "version": "1.5.0",
   "description": "Render 3D cartoons and exploded-view breakdowns from GLB files to MP4 on this PC's graphics card.",
   "author": { "name": "render-rust contributors" },
   "server": {
@@ -16,6 +16,8 @@
   },
   "tools": [
     { "name": "list_assets", "description": "List GLB models, animations, parts and expressions" },
+    { "name": "check_scene", "description": "Find layout problems without rendering" },
+    { "name": "preview_sheet", "description": "Show many moments of the video in one picture" },
     { "name": "preview", "description": "Render small test images and show them" },
     { "name": "render_video", "description": "Render a scene to MP4" },
     { "name": "render_status", "description": "Check a running render" }
