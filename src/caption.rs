@@ -82,16 +82,23 @@ fn kumpul(v: &Value, bagian: &mut usize, out: &mut Vec<Kata>) {
             a.iter().for_each(|x| kumpul(x, bagian, out));
         }
         Value::Object(o) => {
+            // satu file bisa memuat kalimat dan kata sekaligus; pakai daftar yang waktunya per kata
+            let mut pilih: Option<(usize, Vec<Kata>)> = None;
             for k in ISI {
                 if let Some(x @ (Value::Array(_) | Value::Object(_))) = o.get(k) {
-                    let n = out.len();
+                    let mut v = Vec::new();
                     *bagian += 1;
-                    kumpul(x, bagian, out);
+                    kumpul(x, bagian, &mut v);
                     *bagian += 1;
-                    if out.len() > n {
-                        return;
+                    let tepat = v.iter().filter(|k| !k.teks.contains(char::is_whitespace)).count();
+                    if !v.is_empty() && pilih.as_ref().is_none_or(|p| tepat > p.0) {
+                        pilih = Some((tepat, v));
                     }
                 }
+            }
+            if let Some((_, v)) = pilih {
+                out.extend(v);
+                return;
             }
             let teks = TEKS.iter().find_map(|k| o.get(*k)?.as_str()).map(str::to_owned).or_else(|| {
                 // kata tanpa waktu sendiri: {"words": ["satu", "dua"], "start": 0, "end": 1}
@@ -112,7 +119,7 @@ fn kumpul(v: &Value, bagian: &mut usize, out: &mut Vec<Kata>) {
 }
 
 fn baca(v: &Value, durasi: f32) -> Vec<Kata> {
-    let mut mentah = Vec::new();
+    let mut mentah: Vec<Kata> = Vec::new();
     kumpul(v, &mut 0, &mut mentah);
     mentah.retain(|k| !k.teks.is_empty());
     mentah.sort_by(|a, b| a.mulai.total_cmp(&b.mulai));
@@ -121,6 +128,9 @@ fn baca(v: &Value, durasi: f32) -> Vec<Kata> {
         for k in &mut mentah {
             (k.mulai, k.selesai) = (k.mulai / 1000.0, k.selesai / 1000.0);
         }
+    }
+    if mentah.iter().any(|k| k.teks.contains(char::is_whitespace)) {
+        println!("WARNING: captions have times per sentence, not per word; the word times are estimated");
     }
     let mut kata = Vec::new();
     for i in 0..mentah.len() {
@@ -361,6 +371,13 @@ mod tests {
         // tanpa waktu per kata: dibagi menurut panjang huruf (6 : 6)
         assert_eq!(uji(r#"{"beats": [{"text": "Kipas angin", "start": 0, "end": 1}]}"#, 5.0), vec![("Kipas".into(), 0.0, 0.5), ("angin".into(), 0.5, 1.0)]);
         assert_eq!(uji(r#"[{"words": ["Kipas", "angin"], "start": 0, "end": 1}]"#, 5.0).len(), 2);
+        // kalimat dan kata dalam satu file: waktu per kata yang dipakai
+        for s in [
+            r#"{"beats": [{"text": "Kipas angin", "start": 0, "end": 2}], "chunks": [{"start": 0.2, "end": 1.0, "words": [{"text": "Kipas", "start": 0.2, "end": 0.5}, {"text": "angin", "start": 0.5, "end": 1.0}]}]}"#,
+            r#"{"chunks": [{"text": "Kipas angin", "start": 0, "end": 2}], "words": [["Kipas", 0.2, 0.5], ["angin", 0.5, 1.0]]}"#,
+        ] {
+            assert_eq!(uji(s, 10.0), mau, "{s}");
+        }
         // milidetik tanpa keterangan
         assert_eq!(uji(r#"[["a", 0, 400], ["b", 4000, 4500]]"#, 5.0)[1], ("b".into(), 4.0, 4.5));
         assert!(uji(r#"{"judul": "kosong"}"#, 5.0).is_empty());

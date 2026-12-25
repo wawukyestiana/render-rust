@@ -249,7 +249,7 @@ const QUALITY = str('default medium; high for final breakdowns (about 3 times sl
 const TOOLS = {
   list_assets: [listAssets, 'List GLB models with their animations, expressions, parts and materials. Call this before writing a scene.', { search: str('words in the file name or folder') }, [], true],
   preview: [preview, 'Save the scene, then render 1 to 4 small test images and look at them. Always do this before render_video.', { name: NAME, scene: SCENE, seconds: { description: 'one time or up to 4 times', anyOf: [{ type: 'number' }, { type: 'array', items: { type: 'number' }, maxItems: 4 }] }, size: str('default 640x360, at most 1280x720; use 540x960 for vertical videos'), quality: QUALITY }, ['name'], false],
-  render_video: [renderVideo, 'Render the scene to MP4 on the GPU. Never overwrites an older video. Renders longer than 40 seconds continue in the background; check them with render_status.', { name: NAME, scene: SCENE, size: str('default 1920x1080; 1080x1920 for TikTok, Reels and Shorts'), audio: str('path to a sound file'), loudness: num('bring the audio to this level in LUFS, for example -14 for TikTok and YouTube'), quality: QUALITY, post: { type: 'boolean', description: 'bloom, vignette, captions, fade' }, encoder: str('leave empty for the fastest; x264 makes smaller files', ['x264', 'amf', 'nvenc', 'qsv']) }, ['name'], false],
+  render_video: [renderVideo, 'Render the scene to MP4 on the GPU. Never overwrites an older video. Renders longer than 40 seconds continue in the background; check them with render_status.', { name: NAME, scene: SCENE, size: str('default 1920x1080; 1080x1920 for TikTok, Reels and Shorts'), audio: str('path to a sound file'), loudness: num('bring the audio to this level in LUFS, for example -14 for TikTok and YouTube'), quality: QUALITY, post: { type: 'boolean', description: 'bloom, vignette, captions, fade' }, encoder: str('leave this out: the video chip is chosen automatically. x264 runs on the CPU', ['x264', 'amf', 'nvenc', 'qsv']) }, ['name'], false],
   render_status: [renderStatus, 'Check a render that is running or just finished.', { name: NAME }, [], true],
 };
 // names used before 0.5.0 still work
@@ -262,7 +262,7 @@ const HELP = 'render-rust turns GLB files into MP4 much faster than Blender Eeve
 async function handle(m) {
   switch (m.method) {
     case 'initialize':
-      return { protocolVersion: (m.params && m.params.protocolVersion) || '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'render-rust', version: '0.6.0' }, instructions: HELP };
+      return { protocolVersion: (m.params && m.params.protocolVersion) || '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'render-rust', version: '0.6.1' }, instructions: HELP };
     case 'ping':
       return {};
     case 'tools/list':

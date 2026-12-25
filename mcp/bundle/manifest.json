@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "render-rust",
   "display_name": "Render Rust",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Render 3D cartoons and exploded-view breakdowns from GLB files to MP4 on this PC's graphics card.",
   "author": { "name": "render-rust contributors" },
   "server": {

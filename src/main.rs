@@ -5196,7 +5196,7 @@ options:
   --loudness <LUFS>           bring the soundtrack to this loudness, for example -14 for TikTok and YouTube
   --post                      bloom, vignette, captions, fade
   --gpu <name|number>         choose a graphics card (Vulkan driver required)
-  --encoder x264|amf|nvenc|qsv  default: the video chip on your GPU if there is one, else x264 (smallest files)";
+  --encoder x264|amf|nvenc|qsv  best left out: the video chip on your GPU is used automatically. x264 runs on the CPU";
 
 struct Opsi {
     post: bool,
@@ -5348,7 +5348,13 @@ fn render_video(shots: &[Shot], out: &Path, o: &Opsi) {
         Some(c) => c.join().ok().flatten().unwrap_or("x264"),
         None => &o.encoder,
     };
-    println!("encoder: {encoder}");
+    let ket = match (encoder, o.encoder.as_str()) {
+        ("x264", "auto") => " (CPU; no video chip could be used)",
+        ("x264", _) => " (CPU, asked for with --encoder; leave that out to use the video chip)",
+        (_, "auto") => " (video chip, chosen automatically)",
+        _ => "",
+    };
+    println!("encoder: {encoder}{ket}");
     let filter_suara = o.audio.as_ref().zip(o.lufs).and_then(|(a, l)| samakan_suara(a, l, n as f32 / fps));
     let mut cmd = Command::new("ffmpeg");
     cmd.args(["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "nv12", "-color_range", "tv"]);

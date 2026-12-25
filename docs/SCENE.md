@@ -127,7 +127,7 @@ Shows the narration in short groups and highlights the word being spoken. Always
 | `offset` | shift all words in seconds |
 | `font` | path to another TTF or OTF font |
 
-Accepted files: Whisper and WhisperX output, `{"segments": [...]}`, `{"beats": [...]}` or a plain list, where every entry has a `word` or `text` with `start` and `end` (or `duration`) in seconds, or `start_ms` and `end_ms`. Entries that hold a whole sentence without word times are divided by word length, which is only approximate.
+Accepted files: Whisper and WhisperX output, `{"segments": [...]}`, `{"beats": [...]}` or a plain list, where every entry has a `word` or `text` with `start` and `end` (or `duration`) in seconds, or `start_ms` and `end_ms`. Entries that hold a whole sentence without word times are divided by word length, which is only approximate (a warning says so). If a file holds both sentences and words, the word times are used.
 
 ## Section
 

@@ -2,6 +2,15 @@
 
 All notable changes to render-rust. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, a minor version may change behaviour.
 
+## [0.6.1] - 2026-12-25
+
+### Fixed
+- Caption files that hold both sentences (`beats`) and timed words (`chunks`) now use the real word times. 0.6.0 used the sentences and estimated the words.
+
+### Changed
+- A warning appears when word times had to be estimated.
+- The `encoder:` line says whether the video chip or the CPU is used, and why.
+
 ## [0.6.0] - 2026-12-25
 
 ### Added
